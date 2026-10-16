@@ -520,7 +520,7 @@ function useOfflineQueue(isOnline) {
     if (isOnline && pendingCount > 0 && !syncing) {
       syncNow();
     }
-  }, [isOnline]);
+  }, [isOnline, pendingCount]);
 
   const syncNow = useCallback(async () => {
     if (syncing) return;
@@ -1825,16 +1825,6 @@ function PosApp({ user, onLogout }) {
 
   return (
     <div className="flex h-screen bg-gray-50 font-sans text-gray-900">
-      {/* Phase 7: offline banner */}
-      {(!isOnline || pendingCount > 0) && (
-        <div className="w-full bg-yellow-500 text-yellow-900 text-center text-sm font-bold py-1 px-4 flex items-center justify-center gap-2 shrink-0">
-          <Icon name="wifi-off" className="w-4 h-4" />
-          {!isOnline ? "Offline — Hoạt động ngoại tuyến" : "Đang đồng bộ..."}
-          {pendingCount > 0 && (
-            <span className="bg-yellow-700 text-yellow-100 px-2 py-0.5 rounded-full text-xs">{pendingCount} đơn chờ</span>
-          )}
-        </div>
-      )}
       <aside className="hidden md:flex flex-col items-center py-6 bg-white border-r shadow-sm w-20">
         <button onClick={() => setView("tables")} title="POS"
           className={`w-12 h-12 rounded-xl flex items-center justify-center transition ${view === "tables" ? "bg-primary-600 text-white shadow-md" : "bg-gray-100 text-gray-500 hover:bg-gray-200"}`}><Icon name="shopping-cart" className="w-5 h-5" /></button>
@@ -1882,6 +1872,16 @@ function PosApp({ user, onLogout }) {
         </button>
       </nav>
       <div className="flex-1 flex flex-col overflow-hidden">
+      {/* Phase 7: offline banner */}
+      {(!isOnline || pendingCount > 0) && (
+        <div className="w-full bg-yellow-500 text-yellow-900 text-center text-sm font-bold py-1 px-4 flex items-center justify-center gap-2 shrink-0">
+          <Icon name="wifi-off" className="w-4 h-4" />
+          {!isOnline ? "Offline — Hoạt động ngoại tuyến" : "Đang đồng bộ..."}
+          {pendingCount > 0 && (
+            <span className="bg-yellow-700 text-yellow-100 px-2 py-0.5 rounded-full text-xs">{pendingCount} đơn chờ</span>
+          )}
+        </div>
+      )}
       <div className="flex-1 flex overflow-hidden">
         {(view === "kitchen" || view === "counter") && (
           <KitchenView unit={view} fill="fill" onLogout={onLogout} />
