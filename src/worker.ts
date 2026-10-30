@@ -329,9 +329,13 @@ async function handleTables(env) {
   return json({ tables, server_time: serverTime });
 }
 async function handleGetOrders(env) {
+  // Trả đủ cột ship (SĐT/địa chỉ/GPS/mã đơn) — nếu thiếu, tab Ship trên POS
+  // hiện đơn không có thông tin giao hàng khi endpoint /api/takeaway lỗi.
   const orders = await env.DB.prepare(
     `SELECT o.id, o.table_id, o.order_type, o.total, o.status,
-            o.payment_method, o.customer_name, o.created_at, t.name as table_name
+            o.payment_method, o.customer_name, o.display_code, o.created_at,
+            o.customer_phone, o.ship_address, o.latitude, o.longitude, o.ship_notes,
+            t.name as table_name
      FROM orders o LEFT JOIN tables t ON t.id = o.table_id
      ORDER BY o.created_at DESC LIMIT 50`
   ).all();
@@ -437,9 +441,12 @@ async function handleCreateOrder(env, body) {
       const prefix = body.order_type === "takeaway" ? "mv" : "ship";
       displayCode = `${prefix}${(countRow?.cnt ?? 0) + 1}`;
     }
+    // Đơn ship thu ngân tạo (khách gọi điện / tại quầy) cần SĐT + địa chỉ để giao —
+    // thiếu thì POS hiện đơn không có thông tin giao hàng.
     const orderResult = await env.DB.prepare(
-      `INSERT INTO orders (table_id, table_position, order_type, total, status, payment_method, customer_name, display_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO orders (table_id, table_position, order_type, total, status, payment_method, customer_name, display_code,
+                           customer_phone, ship_address, latitude, longitude)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
     ).bind(
       body.table_id ?? null,
       body.table_id ? tablePosition : "A",
@@ -449,7 +456,11 @@ async function handleCreateOrder(env, body) {
       "pending",
       body.payment_method ?? null,
       body.customer_name ?? null,
-      displayCode
+      displayCode,
+      body.customer_phone ?? null,
+      body.ship_address ?? null,
+      body.latitude ?? null,
+      body.longitude ?? null
     ).first();
     if (!orderResult) return json({ error: "Kh\xF4ng t\u1EA1o \u0111\u01B0\u1EE3c \u0111\u01A1n" }, 500);
     orderId = orderResult.id;
@@ -1370,12 +1381,15 @@ async function handleResolveStaffCall(env, callId) {
 async function handleCashierTakeawayList(env, statusParam) {
   const todayStart = (new Date()).toISOString().slice(0, 10);
   const statusFilter = statusParam === "completed" ? "completed" : "pending";
-  const ordersResult = await env.DB.prepare(
-    `SELECT id, order_type, display_code, customer_name, customer_phone, ship_address, latitude, longitude, ship_notes, total, status, payment_method, created_at
+  const selectSql = `SELECT id, order_type, display_code, customer_name, customer_phone, ship_address, latitude, longitude, ship_notes, total, status, payment_method, created_at
      FROM orders
-     WHERE table_id IS NULL AND status = ? AND created_at >= ?
-     ORDER BY created_at ASC`
-  ).bind(statusFilter, todayStart).all();
+     WHERE table_id IS NULL AND status = ?`;
+  // Đơn CHƯA hoàn tất (pending) là việc đang dang dở → KHÔNG lọc theo ngày,
+  // khớp với màn hình bếp (handleKitchenOrders không lọc ngày) để POS không
+  // "lạc" đơn ship/mang về tạo từ hôm trước. Đơn completed chỉ cần xem trong ngày.
+  const ordersResult = statusFilter === "pending"
+    ? await env.DB.prepare(`${selectSql} ORDER BY created_at ASC`).bind(statusFilter).all()
+    : await env.DB.prepare(`${selectSql} AND created_at >= ? ORDER BY created_at ASC`).bind(statusFilter, todayStart).all();
   const orderIds = ordersResult.results.map((o) => o.id);
   let itemsByOrder = new Map();
   if (orderIds.length > 0) {
@@ -1519,15 +1533,17 @@ async function handleCreateTakeawayOrder(env, body) {
   if (!body.client_id || !body.items?.length) {
     return json({ message: "Thieu thong tin" }, 400);
   }
+  // Như đơn ship: chỉ gộp vào đơn còn pending/processing trong NGÀY —
+  // gộp vào đơn hôm trước làm POS không thấy đơn (danh sách lọc theo ngày).
+  const todayStart = (new Date()).toISOString().slice(0, 10);
   let order = await env.DB.prepare(
     `SELECT id, display_code, customer_name FROM orders
      WHERE table_id IS NULL AND order_type = 'takeaway' AND client_id = ?
-       AND status IN ('pending', 'processing')
+       AND status IN ('pending', 'processing') AND created_at >= ?
      ORDER BY created_at ASC LIMIT 1`
-  ).bind(body.client_id).first();
+  ).bind(body.client_id, todayStart).first();
   let isNewOrder = false;
   if (!order) {
-    const todayStart = (new Date()).toISOString().slice(0, 10);
     const countRow = await env.DB.prepare(
       `SELECT COUNT(*) AS cnt FROM orders
        WHERE table_id IS NULL AND order_type = 'takeaway'
@@ -1776,15 +1792,18 @@ async function handleCreateShipOrder(env, body, ctx) {
   if (!body.ship_address) {
     return json({ message: "Thieu dia chi giao hang" }, 400);
   }
+  // Chỉ gộp vào đơn còn pending/processing của ĐANG TRONG NGÀY.
+  // Gộp vào đơn hôm trước khiến POS/portal ship (lọc theo ngày) không thấy đơn,
+  // trong khi màn hình bếp (không lọc ngày) vẫn hiện món → "đơn lạc".
+  const todayStart = (new Date()).toISOString().slice(0, 10);
   let order = await env.DB.prepare(
     `SELECT id, display_code, customer_name FROM orders
      WHERE table_id IS NULL AND order_type = 'ship' AND client_id = ?
-       AND status IN ('pending', 'processing')
+       AND status IN ('pending', 'processing') AND created_at >= ?
      ORDER BY created_at ASC LIMIT 1`
-  ).bind(body.client_id).first();
+  ).bind(body.client_id, todayStart).first();
   let isNewOrder = false;
   if (!order) {
-    const todayStart = (new Date()).toISOString().slice(0, 10);
     const countRow = await env.DB.prepare(
       `SELECT COUNT(*) AS cnt FROM orders
        WHERE table_id IS NULL AND order_type = 'ship'
@@ -2074,32 +2093,42 @@ async function buildShipOrderDetail(env, orderId) {
   };
 }
 async function handleGetShipOrders(env) {
-  const todayStart = (new Date()).toISOString().slice(0, 10);
+  // Không lọc theo ngày: đơn ship chưa thu tiền là việc đang dang dở —
+  // bỏ lọc để màn xử lý đơn ship thấy được cả đơn tạo hôm trước
+  // (khớp màn hình bếp vốn không lọc ngày).
   const orders = await env.DB.prepare(
     `SELECT id FROM orders
      WHERE table_id IS NULL AND order_type = 'ship' AND status = 'pending'
-       AND created_at >= ?
      ORDER BY created_at ASC`
-  ).bind(todayStart).all();
+  ).all();
   const results = [];
   for (const o of orders.results) {
-    const detail = await buildShipOrderDetail(env, o.id);
-    if (detail) results.push(detail);
+    // Một đơn lỗi (thiếu cột/dữ liệu hỏng) không được làm sập cả danh sách —
+    // trước đây một lỗi SQL là portal shipper trả 500 → mất sạch đơn trên POS.
+    try {
+      const detail = await buildShipOrderDetail(env, o.id);
+      if (detail) results.push(detail);
+    } catch (e) {
+      console.error(`[ship-orders] bỏ đơn ${o.id}:`, e);
+    }
   }
   return json(results);
 }
 async function handleGetTransferOrders(env) {
-  const todayStart = (new Date()).toISOString().slice(0, 10);
+  // Như handleGetShipOrders: đơn chờ chuyển khoản chưa hoàn tất → không lọc ngày.
   const orders = await env.DB.prepare(
     `SELECT id FROM orders
      WHERE table_id IS NULL AND order_type = 'ship' AND status = 'awaiting_transfer'
-       AND created_at >= ?
      ORDER BY created_at ASC`
-  ).bind(todayStart).all();
+  ).all();
   const results = [];
   for (const o of orders.results) {
-    const detail = await buildShipOrderDetail(env, o.id);
-    if (detail) results.push(detail);
+    try {
+      const detail = await buildShipOrderDetail(env, o.id);
+      if (detail) results.push(detail);
+    } catch (e) {
+      console.error(`[ship-orders/transfer] bỏ đơn ${o.id}:`, e);
+    }
   }
   return json(results);
 }

@@ -919,13 +919,17 @@ async function fetchMergedOrders() {
     authFetch("/api/orders").catch(() => ({ orders: [] })),
     authFetch("/api/takeaway?status=pending").catch(() => []),
   ]);
-  const dinein = (dineinData.orders || []).map((o) => ({ ...o, _kind: "dinein" }));
-  // /api/orders đã trả cả takeaway/ship → dedupe theo id, giữ bản takeaway (chi tiết hơn)
-  const takeawayOrShip = (Array.isArray(takeawayData) ? takeawayData : []).map((o) => ({
-    ...o, _kind: o.order_type === "ship" ? "ship" : "takeaway",
-  }));
+  // _kind PHẢI suy ra từ order_type (không hardcode "dinein") — nếu không, đơn ship
+  // chỉ lòi ra từ /api/orders sẽ trôi khỏi tab Ship dù bếp vẫn hiện món.
+  const kindOf = (o) => (o?.order_type === "ship" ? "ship" : o?.order_type === "takeaway" ? "takeaway" : "dinein");
   const byId = new Map();
-  for (const o of [...dinein, ...takeawayOrShip]) byId.set(o.id, o);
+  for (const o of dineinData.orders || []) byId.set(o.id, { ...o, _kind: kindOf(o) });
+  // Bản takeaway/ship chi tiết hơn (có items, SĐT, địa chỉ, GPS) → ghi đè nhưng
+  // GIỮ field mà nguồn kia có (phòng khi một endpoint lỗi/thiếu cột).
+  for (const o of Array.isArray(takeawayData) ? takeawayData : []) {
+    const prev = byId.get(o.id) || {};
+    byId.set(o.id, { ...prev, ...o, _kind: kindOf(o) });
+  }
   return [...byId.values()].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
 }
 
@@ -1164,6 +1168,9 @@ function PosApp({ user, onLogout }) {
   const [takeawayOrders, setTakeawayOrders] = useState([]);
   const [showTakeawayNameModal, setShowTakeawayNameModal] = useState(false);
   const [takeawayCustomerName, setTakeawayCustomerName] = useState("");
+  // Đơn ship thu ngân tạo: SĐT + địa chỉ là bắt buộc để giao hàng
+  const [takeawayCustomerPhone, setTakeawayCustomerPhone] = useState("");
+  const [takeawayCustomerAddress, setTakeawayCustomerAddress] = useState("");
   const [pendingTakeawayCart, setPendingTakeawayCart] = useState(null);
   const [takeawayPaymentModal, setTakeawayPaymentModal] = useState(null); // { orderId }
   // Ship mode: bật/tắt nhận đơn ship + lý do khi tắt
@@ -1593,10 +1600,12 @@ function PosApp({ user, onLogout }) {
     if (cart.length === 0) return;
     setPendingTakeawayCart({ orderType, cart: JSON.parse(JSON.stringify(cart)) });
     setTakeawayCustomerName("");
+    setTakeawayCustomerPhone("");
+    setTakeawayCustomerAddress("");
     setShowTakeawayNameModal(true);
   };
 
-  const submitQuickOrder = async (orderType, customerName = "") => {
+  const submitQuickOrder = async (orderType, customerName = "", customerPhone = "", customerAddress = "") => {
     if (cart.length === 0) return;
     if (submitting) return;
     setSubmitting(true);
@@ -1608,6 +1617,9 @@ function PosApp({ user, onLogout }) {
           order_type: orderType,
           payment_method: paymentMethod,
           customer_name: customerName || null,
+          // Đơn ship phải có SĐT + địa chỉ để giao (modal bắt buộc trước khi gửi)
+          customer_phone: orderType === "ship" ? (customerPhone || null) : null,
+          ship_address: orderType === "ship" ? (customerAddress || null) : null,
           items: cart.map((c) => ({
             product_id: c.id,
             quantity: c.qty,
@@ -1632,11 +1644,23 @@ function PosApp({ user, onLogout }) {
   // Batch 2 Fix 6: confirm takeaway name modal → submit order with customer_name
   const confirmTakeawayName = () => {
     if (!pendingTakeawayCart) return;
-    const name = takeawayCustomerName.trim() || "Khách";
     const orderType = pendingTakeawayCart.orderType;
+    const name = takeawayCustomerName.trim() || "Khách";
+    const phone = takeawayCustomerPhone.replace(/\s/g, "");
+    const address = takeawayCustomerAddress.trim();
+    if (orderType === "ship") {
+      if (!phone || !/^[0-9]{10,11}$/.test(phone)) {
+        showToast("Đơn ship cần số điện thoại (10-11 số) của khách");
+        return;
+      }
+      if (!address) {
+        showToast("Đơn ship cần địa chỉ giao hàng");
+        return;
+      }
+    }
     setShowTakeawayNameModal(false);
     setPendingTakeawayCart(null);
-    submitQuickOrder(orderType, name);
+    submitQuickOrder(orderType, name, phone, address);
   };
 
   // "Thanh toán": gửi món + thanh toán + đóng bàn, tất cả chạy nền
@@ -2105,6 +2129,9 @@ function PosApp({ user, onLogout }) {
                               </div>
                               {/* Ship info */}
                               <div className="text-xs text-gray-600 space-y-0.5 pl-1">
+                                {(!o.customer_phone || !o.ship_address) && (
+                                  <div className="text-amber-600 font-semibold">⚠️ Thiếu thông tin giao hàng{!o.customer_phone ? " (SĐT)" : ""}{!o.ship_address ? " (địa chỉ)" : ""} — gọi khách xác nhận</div>
+                                )}
                                 {o.customer_phone && <div>📱 <a href={`tel:${o.customer_phone}`} className="text-blue-600 underline">{o.customer_phone}</a></div>}
                                 {o.ship_address && <div>📍 {o.ship_address}{o.latitude && o.longitude && <a href={`https://www.google.com/maps?q=${o.latitude},${o.longitude}`} target="_blank" rel="noopener noreferrer" className="ml-1 text-blue-600 underline">[Bản đồ]</a>}</div>}
                                 {o.ship_notes && <div>📝 <span className="italic">{o.ship_notes}</span></div>}
@@ -2857,29 +2884,47 @@ function PosApp({ user, onLogout }) {
 
       {toast && <div className="fixed top-20 right-4 bg-gray-900 text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm font-medium">{toast}</div>}
 
-      {/* Batch 2 Fix 6: Takeaway name modal */}
-      {showTakeawayNameModal && (
+      {/* Batch 2 Fix 6: Takeaway/Ship info modal */}
+      {showTakeawayNameModal && (() => {
+        const isShipOrder = pendingTakeawayCart?.orderType === "ship";
+        const phone = takeawayCustomerPhone.replace(/\s/g, "");
+        const phoneOk = /^[0-9]{10,11}$/.test(phone);
+        const canSubmit = !!takeawayCustomerName.trim() && (!isShipOrder || (phoneOk && !!takeawayCustomerAddress.trim()));
+        return (
         <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setShowTakeawayNameModal(false)}>
           <div className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="p-6 border-b bg-gray-50">
-              <h3 className="text-xl font-bold text-gray-800">Nhập tên khách hàng</h3>
-              <p className="text-xs text-gray-500 mt-1">Tên sẽ hiển thị trên đơn mang về / ship</p>
+              <h3 className="text-xl font-bold text-gray-800">{isShipOrder ? "Thông tin giao hàng" : "Nhập tên khách hàng"}</h3>
+              <p className="text-xs text-gray-500 mt-1">{isShipOrder ? "Bắt buộc SĐT + địa chỉ để shipper giao đơn" : "Tên sẽ hiển thị trên đơn mang về"}</p>
             </div>
             <div className="p-6 space-y-3">
               <input autoFocus type="text" value={takeawayCustomerName}
                 onChange={(e) => setTakeawayCustomerName(e.target.value)}
                 placeholder="Tên khách..."
-                onKeyDown={(e) => { if (e.key === "Enter") confirmTakeawayName(); }}
+                onKeyDown={(e) => { if (e.key === "Enter" && canSubmit) confirmTakeawayName(); }}
                 className="w-full px-4 py-3 rounded-xl border border-gray-300 focus:ring-2 focus:ring-orange-500 outline-none" />
+              {isShipOrder && (
+                <>
+                  <input type="tel" inputMode="numeric" value={takeawayCustomerPhone}
+                    onChange={(e) => setTakeawayCustomerPhone(e.target.value.replace(/[^\d\s]/g, ""))}
+                    placeholder="Số điện thoại (10-11 số)"
+                    className={`w-full px-4 py-3 rounded-xl border focus:ring-2 focus:ring-orange-500 outline-none ${phone && !phoneOk ? "border-red-400" : "border-gray-300"}`} />
+                  <textarea value={takeawayCustomerAddress} rows={2}
+                    onChange={(e) => setTakeawayCustomerAddress(e.target.value)}
+                    placeholder="Địa chỉ giao hàng..."
+                    className="w-full px-4 py-3 rounded-xl border border-gray-300 focus:ring-2 focus:ring-orange-500 outline-none resize-none" />
+                </>
+              )}
             </div>
             <div className="p-4 border-t bg-gray-50 flex gap-2">
               <button onClick={() => setShowTakeawayNameModal(false)} className="flex-1 py-3 border border-gray-300 rounded-lg font-semibold hover:bg-gray-50">Hủy</button>
-              <button onClick={confirmTakeawayName} disabled={!takeawayCustomerName.trim()}
+              <button onClick={confirmTakeawayName} disabled={!canSubmit}
                 className="flex-1 py-3 bg-orange-600 text-white rounded-lg font-bold hover:bg-orange-700 disabled:opacity-50">Gửi đơn</button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Ship mode: modal chọn lý do khi tắt nhận đơn ship */}
       {showShipOffModal && (

@@ -16,6 +16,9 @@ const ORDER_COLUMNS = [
   ["latitude", "latitude REAL"],
   ["longitude", "longitude REAL"],
   ["ship_notes", "ship_notes TEXT"],
+  // worker.ts buildShipOrderDetail SELECT cột này — schema.sql chưa có
+  // → thiếu thì GET /api/public/ship-orders trả 500 mỗi khi có đơn ship pending
+  ["ship_voice_url", "ship_voice_url TEXT"],
   ["payment_status", "payment_status TEXT"],
   ["synced_at", "synced_at TEXT"],
   ["updated_at", "updated_at TEXT"],
