@@ -9617,8 +9617,8 @@ function AttendanceAdminView() {
 
       {/* ===== Phiếu lương preview / in ===== */}
       {slipView && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 overflow-auto">
-          <div className="w-full max-w-md">
+        <div className="fixed inset-0 bg-black/40 flex p-4 z-50 overflow-y-auto">
+          <div className="m-auto w-full max-w-md py-4">
             <div id="pay-slip" className="bg-white rounded-2xl p-6">
               <h3 className="text-center font-black text-lg text-gray-800">PHIẾU LƯƠNG — {slipView.period}</h3>
               {/* Bảng chấm công chi tiết để nhân viên đối chiếu */}
