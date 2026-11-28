@@ -66,9 +66,11 @@ jobs:
            "apk_url": "https://github.com/ecomplus2024/pos_fnb/releases/download/apk-latest/POS-Server.apk",
            "notes": "POS Server build #${APK_VERSION_CODE:-?}"}
           EOF
-          gh release delete apk-latest -y --cleanup-tag 2>/dev/null || true
+          # Upload --clobber vào release apk-latest để GIỮ asset của bản
+          # Standalone (không xóa/tạo lại release như trước).
+          ASSETS="POS-Server.apk version.json"
+          [ -f POS-Boot.apk ] && ASSETS="$ASSETS POS-Boot.apk"
+          gh release upload apk-latest $ASSETS --clobber || \
           gh release create apk-latest --title "POS Server APK" \
             --notes "Auto-build #${APK_VERSION_CODE:-?}. Cài POS-Server.apk → mở app → tự cài + chạy." \
-            POS-Server.apk POS-Boot.apk version.json 2>/dev/null || \
-          gh release create apk-latest --title "POS Server APK" \
-            --notes "Auto-build." POS-Server.apk version.json
+            $ASSETS

@@ -19,7 +19,7 @@ echo "==> [1/6] Đóng gói POS payload"
 cd pos_fnb
 tar czf /tmp/pos-payload.tar.gz \
   --exclude='data' --exclude='node_modules' --exclude='.git' --exclude='*.log' \
-  server public schema.sql package.json install.sh README.md apk/pos-setup.sh
+  server src public schema.sql package.json install.sh README.md apk/pos-setup.sh
 cd ..
 ls -lh /tmp/pos-payload.tar.gz
 
