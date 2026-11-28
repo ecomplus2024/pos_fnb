@@ -63,6 +63,16 @@ Shipper/khách ngoài LAN: `pkg install cloudflared` → tunnel (xem `setup-term
 
 **6. Update & restart từ xa** — trang *Quản trị → Cài đặt → Hệ thống server*:
 
+> ⚠️ PHÂN BIỆT 2 KÊNH UPDATE (đừng nhầm):
+>
+> | | (A) Update CODE qua màn Hệ thống server | (B) Build lại vỏ APK |
+> |---|---|---|
+> | Khi nào dùng | Tablet đã cài app, chỉ cần lấy code mới (`server/`, `src/`, `public/`) | Đổi code native Java, Node binary, hoặc máy cài mới cần payload mới |
+> | Thao tác | Bấm **Kiểm tra bản mới** → **Cập nhật & khởi động lại** ngay trên tablet | Vào GitHub **Actions → chạy tay workflow** `Build POS Standalone APK` hoặc `Build POS Server APK` |
+> | Cơ chế | Server tự tải `tar.gz` nhánh main, chỉ ghi đè code, **giữ nguyên `data/`** (`pos.db` + ảnh), restart ~2s, UI tự reload | CI build APK → publish lên release `apk-latest` → app so `version_code` trong `version*.json` rồi tự tải APK về cài |
+> | File liên quan | `server/app.mjs` (`tarballUpdate`), `public/app.jsx` (màn Hệ thống server) | `.github/workflows/build-*.yml`, `apk/update_url.txt` |
+> | Lưu ý | Máy APK (không `.git`) dùng tarball; máy `git clone` dùng `git pull` | 2 workflow dùng chung release `apk-latest` nhưng khác asset: Standalone đọc `version-standalone.json`, Termux đọc `version.json` |
+
 - **Kiểm tra bản mới**: `git fetch` → báo số commit chưa pull
 - **Cập nhật & khởi động lại**: `git pull --ff-only` → process exit → supervisor loop
   trong boot script bật lại với code mới (gián đoạn ~2s, UI tự reload khi server lên)

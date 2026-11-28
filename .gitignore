@@ -18,6 +18,7 @@ Thumbs.db
 tailwindcss-v3.exe
 tailwindcss-v3
 data/
+data-test-apikey/
 .claude/
 replace_icons.py
 check_missing_css.py

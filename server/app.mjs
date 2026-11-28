@@ -15,6 +15,7 @@
  *   ADMIN_PASSWORD (password seed lần đầu, default "admin123")
  */
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -98,6 +99,23 @@ async function requireAdmin(req) {
   const auth = req.headers["authorization"] || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : null;
   if (!token) return false;
+  // API key dài hạn (pos_...) — role admin, chưa bị thu hồi
+  if (token.startsWith("pos_")) {
+    try {
+      const hash = crypto.createHash("sha256").update(token).digest("hex");
+      const key = await db
+        .prepare("SELECT id, role, revoked FROM api_keys WHERE key_hash = ?")
+        .bind(hash)
+        .first();
+      if (!key || key.revoked || key.role !== "admin") return false;
+      try {
+        await db.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?").bind(key.id).run();
+      } catch {}
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const row = await db
     .prepare(
       `SELECT u.role, s.expires_at FROM sessions s

@@ -3143,9 +3143,78 @@ async function invalidateMenuCaches(env) {
     }
   }
 }
+async function ensureApiKeysSchema(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL DEFAULT 'admin',
+      revoked INTEGER NOT NULL DEFAULT 0,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')))
+    `).run();
+  await env.DB.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash)`
+  ).run();
+}
+async function handleAdminApiKeyList(env) {
+  await ensureApiKeysSchema(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, key_prefix, role, revoked, last_used_at, created_at
+     FROM api_keys ORDER BY id DESC`
+  ).all();
+  return json((results || []).map((r) => ({
+    id: r.id, name: r.name, key_prefix: r.key_prefix + "...",
+    role: r.role, revoked: !!r.revoked,
+    last_used_at: r.last_used_at, created_at: r.created_at
+  })));
+}
+async function handleAdminApiKeyCreate(env, body) {
+  await ensureApiKeysSchema(env);
+  const name = String(body.name || "").trim();
+  const role = body.role === "staff" ? "staff" : "admin";
+  if (!name) return json({ message: "Thieu ten key" }, 400);
+  if (name.length > 50) return json({ message: "Ten key toi da 50 ky tu" }, 400);
+  const raw = "pos_" + generateSessionToken();
+  const hash = await sha256Hex(raw);
+  const prefix = raw.slice(0, 12);
+  try {
+    const r = await env.DB.prepare(
+      "INSERT INTO api_keys (name, key_prefix, key_hash, role) VALUES (?, ?, ?, ?)"
+    ).bind(name, prefix, hash, role).run();
+    const id = r?.meta?.last_row_id ?? r?.last_row_id ?? null;
+    return json({ id, name, role, key_prefix: prefix + "...", api_key: raw }, 201);
+  } catch (err) {
+    return json({ message: "Khong tao duoc key" }, 500);
+  }
+}
+async function handleAdminApiKeyRevoke(env, id) {
+  await ensureApiKeysSchema(env);
+  await env.DB.prepare("UPDATE api_keys SET revoked = 1 WHERE id = ?").bind(id).run();
+  return json({ ok: true, id });
+}
 async function requireAuth(env, request) {
   const token = extractToken(request);
   if (!token) return { valid: false, error: json({ message: "Thi\u1EBFu token" }, 401) };
+  // API key dài hạn: pos_<64 hex> — hash SHA-256 so với api_keys.key_hash
+  if (token.startsWith("pos_")) {
+    try {
+      await ensureApiKeysSchema(env);
+      const hash = await sha256Hex(token);
+      const key = await env.DB.prepare(
+        "SELECT id, name, role, revoked FROM api_keys WHERE key_hash = ?"
+      ).bind(hash).first();
+      if (!key || key.revoked) return { valid: false, error: json({ message: "API key kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c \u0111\xE3 b\u1ECB thu h\u1ED3i" }, 401) };
+      try {
+        await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?").bind(key.id).run();
+      } catch {}
+      return { valid: true, user: { id: 0, username: "apikey:" + key.name, full_name: "API key " + key.name, role: key.role }, apiKeyId: key.id };
+    } catch (err) {
+      return { valid: false, error: json({ message: "Loi xac thuc API key" }, 500) };
+    }
+  }
   const result = await env.DB.prepare(
     `SELECT u.id, u.username, u.full_name, u.role, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
@@ -3642,6 +3711,39 @@ var worker_default = {
       if (denied) return denied;
       try {
         return await handleAdminUpdateDeleteUser(env, parseInt(adminUserMatch[1], 10), request);
+      } catch (err) {
+        return json({ error: String(err) }, 500);
+      }
+    }
+    // ---- API keys (xác thực dài hạn cho MCP/AI/tích hợp) ----
+    if (url.pathname === "/api/admin/api-keys" && request.method === "GET") {
+      const auth = await requireAuth(env, request);
+      const denied = requireRole(auth, ["admin"]);
+      if (denied) return denied;
+      try {
+        return await handleAdminApiKeyList(env);
+      } catch (err) {
+        return json({ error: String(err) }, 500);
+      }
+    }
+    if (url.pathname === "/api/admin/api-keys" && request.method === "POST") {
+      const auth = await requireAuth(env, request);
+      const denied = requireRole(auth, ["admin"]);
+      if (denied) return denied;
+      try {
+        const body = await request.json();
+        return await handleAdminApiKeyCreate(env, body);
+      } catch (err) {
+        return json({ error: String(err) }, 400);
+      }
+    }
+    const adminApiKeyMatch = url.pathname.match(/^\/api\/admin\/api-keys\/(\d+)$/);
+    if (adminApiKeyMatch && request.method === "DELETE") {
+      const auth = await requireAuth(env, request);
+      const denied = requireRole(auth, ["admin"]);
+      if (denied) return denied;
+      try {
+        return await handleAdminApiKeyRevoke(env, parseInt(adminApiKeyMatch[1], 10));
       } catch (err) {
         return json({ error: String(err) }, 500);
       }

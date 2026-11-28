@@ -194,6 +194,20 @@ INSERT INTO tables (name, status) VALUES
   ('Bàn 7', 'empty'),
   ('Bàn 8', 'empty');
 
+-- API keys: xác thực dài hạn cho MCP/AI/tích hợp (chỉ lưu hash SHA-256)
+CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'admin',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
+
 -- Zalo notification logs
 CREATE TABLE IF NOT EXISTS zalo_notification_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

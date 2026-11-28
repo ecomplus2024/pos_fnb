@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "pos-fnb": {
+      "command": "node",
+      "args": ["D:/pos_fnb/mcp/server.mjs"],
+      "env": {
+        "POS_BASE_URL": "http://localhost:8787",
+        "POS_USERNAME": "admin",
+        "POS_PASSWORD": "admin123"
+      }
+    }
+  }
+}

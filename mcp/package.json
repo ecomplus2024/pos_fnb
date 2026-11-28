@@ -1,0 +1,16 @@
+{
+  "name": "pos-fnb-mcp",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MCP server exposing all POS F&B features (cashier, kitchen, QR, takeaway, ship, admin, reports, HR, hub, server) to AI",
+  "bin": {
+    "pos-fnb-mcp": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.23.8"
+  }
+}

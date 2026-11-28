@@ -172,6 +172,19 @@ async function migrate(db) {
       UPDATE orders SET updated_at = datetime('now') WHERE id = NEW.id;
     END`);
 
+  // API keys cho MCP/AI (worker.ts tự ensure, thêm ở đây cho DB local cũ)
+  db.exec(`CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'admin',
+    revoked INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash)`);
+
   // Tombstone cho sync: bản ghi bị xóa ở local → ghi vào đây,
   // sync.mjs phát DELETE tương ứng lên hub rồi dọn.
   db.exec(`CREATE TABLE IF NOT EXISTS sync_deletes (
